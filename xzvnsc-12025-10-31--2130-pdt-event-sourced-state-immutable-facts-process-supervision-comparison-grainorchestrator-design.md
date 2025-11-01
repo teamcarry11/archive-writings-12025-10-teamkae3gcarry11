@@ -11,11 +11,9 @@
 
 ## abstract
 
-this document explores three powerful patterns for managing system state: event-sourced state computation, immutable fact databases, and process supervision. we'll see how each pattern solves different problems, then propose **grainorchestrator**—a distributed orchestration system that combines all three, written entirely in steel.
+this document explores three fundamental approaches to managing system state: event-sourced state computation, immutable fact databases, and process supervision. we compare these patterns and propose how **grainorchestrator** combines them into a unified orchestration system written entirely in steel.
 
-event-sourced state computes current state as a pure function of event history. immutable fact databases store every change as a new fact, enabling time-travel queries. process supervision manages service lifecycles with crash-only semantics. grainorchestrator brings these together for cluster orchestration.
-
-**key questions**: how do these patterns complement each other? what can we learn from each approach? can we build something simpler and more reliable by combining them? does this make sense? 🌾⚒️
+**key questions**: how do we represent state that never loses history? what makes supervision reliable? can we build a system that combines deterministic state reconstruction with powerful queries? does this make sense? 🌾⚒️
 
 ---
 
@@ -23,122 +21,75 @@ event-sourced state computes current state as a pure function of event history. 
 
 ### what is event sourcing?
 
-event sourcing is a pattern where current state is computed from an event log, rather than stored directly. think of it like git: you don't store every commit's full file tree. you store commits (events), and compute the current state by replaying them.
+event sourcing means storing all changes as events, then computing current state by replaying those events. the state itself is never stored directly—it's always computed on demand.
 
-**the core idea**:
+**think of it like git**: you don't store every commit's full file tree. you store commits (events), and compute the current state by replaying them. the working directory is computed from the commit history.
+
+### core principles
+
+**1. state is computed, not stored**
 ```
 current state = fold(event-history, initial-state)
 ```
 
-every operation produces an event. the event log is append-only. the current state is computed by folding events over an initial state.
+every operation produces an event. the event log is append-only. the current state is computed by folding events over an initial state. why? because this preserves complete history. you can always recompute any point in time.
 
-### core principles
-
-**1. determinism**
+**2. determinism**
 ```
 same event sequence → same state (always!)
 ```
 
-given the same event log, the system always produces the same state. this enables:
-- perfect reproducibility
-- debugging by replay
-- state sync across nodes
-- formal verification
+given the same event log, the computation always produces the same state. this enables:
+- perfect reproducibility (same inputs, same outputs)
+- debugging by replay (replay events to see what happened)
+- state sync across nodes (share events, compute state locally)
+- formal verification (prove properties about the computation)
 
-**question**: can you see why determinism matters? if we can replay events and get the same result, we can debug production issues by replaying the exact sequence of events! 🕰️
-
-**2. immutability**
+**3. immutability**
 ```
 old events never change
 old states can be recomputed
 ```
 
-events are immutable. states are computed values, not stored data. you can recompute any historical state by replaying events up to that point.
+events are immutable. state is a computed value, not stored data. you can recompute any historical state by replaying events up to that point. why immutability? because it eliminates whole classes of bugs. you can't accidentally modify history.
 
-**3. functional core**
+**4. functional core**
 ```
-state = f(event-log)
+state = f(event-wog)
 ```
 
 the state computation is a pure function. no side effects, no randomness, no external state. this makes it:
-- testable (same input = same output)
-- cacheable (memoize state computation)
-- parallelizable (replay events in parallel)
+- testable (same input = same output, always)
+- cacheable (memoize state computation if needed)
+- parallelizable (replay events in parallel if safe)
 
-**question**: why does functional core matter? if state computation has no side effects, we can test it with pure inputs, cache results, and replay events safely. does this make sense?
+**question**: can you see how this enables perfect reproducibility? replay the same events, get the same state! 🕰️
 
-### architecture layers
-
-```
-┌─────────────────────────────────────────┐
-│  applications (service logic)           │
-├─────────────────────────────────────────┤
-│  kernel (state computation)             │
-│    • event processing                   │
-│    • state transitions                  │
-│    • functional core                   │
-├─────────────────────────────────────────┤
-│  runtime (event persistence)            │
-│    • event log storage                  │
-│    • state computation engine          │
-│    • host os interface                  │
-└─────────────────────────────────────────┘
-```
-
-**the state lives in the kernel layer** (computation). the runtime handles persistence and i/o.
-
-### state structure
-
-the computed state contains:
-- **service state**: all running services and their configurations
-- **resource state**: cpu, memory, network allocations
-- **system state**: network topology, node health
-- **event queue**: pending events waiting to be processed
-
-**key insight**: all of this is computed from events. there's no separate "database" storing state—the state IS the computation.
-
-### event types
-
-events include:
-- **service-created**: new service registered
-- **service-started**: service began running
-- **service-stopped**: service exited
-- **service-crashed**: service failed unexpectedly
-- **resource-allocated**: resources assigned to service
-- **node-joined**: new node joined cluster
-- **node-left**: node disconnected
-
-**each event transforms the state**:
-```
-state-after = apply-event(state-before, event)
-```
-
-the `apply-event` function is pure—same state + same event = same result.
-
-### example: service state transition
+### example: state transition
 
 ```steel
 ;; before event
 (define state-before
-  '{:services ['service-1 'service-2]
-    :resources {:cpu-allocated 50}})
+  '((service "web" :status :running)
+    (service "db" :status :running)))
 
-;; event: service-1 started
+;; event: web service crashed
 (define event
-  '{:type :service-started
-    :service-id 'service-1
-    :timestamp 1000})
+  '(:type :service-crashed
+    :service "web"
+    :timestamp 1234567890))
 
 ;; after event
 (define state-after
-  '{:services ['service-1-running 'service-2]
-    :resources {:cpu-allocated 55}})
+  (apply-event state-before event))
+;; → '((service "web" :status :crashed)
+;;     (service "db" :status :running))
 
 ;; apply-event is pure!
-;; (equal? state-after (apply-event state-before event))
+;; same state-before + same event = same state-after
 ```
 
-**question**: can you see how this enables perfect reproducibility? replay the same events, get the same state! 🕰️
+**question**: why is this powerful? because you can replay events to debug, or to sync state across machines! 🌾
 
 ---
 
@@ -146,9 +97,9 @@ the `apply-event` function is pure—same state + same event = same result.
 
 ### what is an immutable fact database?
 
-an immutable fact database stores every change as a new fact, rather than updating existing records. the current state is computed by selecting the newest fact for each entity-attribute pair.
+an immutable fact database stores facts (not records) and computes current state by selecting the newest fact for each entity-attribute pair. facts are never deleted or modified—new facts replace old ones conceptually, but old facts remain.
 
-**think of it like event sourcing**: the database doesn't "update" records. it adds new facts. the current state is computed by filtering facts.
+**think of it like event sourcing**: the database doesn't "update" records. it adds new facts. the current state is computed by selecting the newest fact for each [entity, attribute] pair.
 
 ### core principles
 
@@ -158,14 +109,9 @@ every change = new fact
 old facts never deleted
 ```
 
-"updates" in an immutable database are actually new facts with higher transaction ids. the old fact remains, enabling time-travel queries.
-
-**question**: why keep old facts? if we can query any point in time, we can debug issues by seeing exactly what the state was when something happened. does this make sense?
+"updates" in an immutable database are actually new facts with higher transaction ids. the old fact remains, enabling time-travel queries. why keep old facts? because history is valuable. you can query "what was the state at transaction 1000?" by filtering facts.
 
 **2. four indexes**
-
-to make queries fast, we need multiple sorted indexes:
-
 ```
 eavt: entity → attribute → value → time
 aevt: attribute → entity → value → time
@@ -173,9 +119,7 @@ avet: attribute → value → entity → time
 vaet: value → attribute → entity → time
 ```
 
-four sorted indexes make different query patterns fast. each index is a btree sorted by the tuple components.
-
-**question**: why four indexes? different queries need different access patterns. finding all attributes of an entity needs eavt. finding all entities with a certain attribute value needs avet. does this make sense?
+four sorted indexes make different query patterns fast. each index is a btree sorted by the tuple components. why four indexes? because queries come in different shapes. sometimes you know the entity, sometimes the attribute, sometimes the value. having four indexes means there's always a fast path.
 
 **3. time-travel queries**
 ```
@@ -183,23 +127,23 @@ current state = filter(facts, max-time-per-[e,a])
 historical state = filter(facts, time <= tx-id)
 ```
 
-you can query any point in time by filtering facts. the database "as of" transaction 1000 includes only facts with t <= 1000.
+you can query any point in time by filtering facts. the database "as of" transaction 1000 includes only facts with t <= 1000. why is this powerful? because debugging becomes time-travel. "what was the state when the bug happened?" query that transaction id.
 
 **4. event sourcing (distributed)**
 ```
 local db = replay-all-events(event-log)
 ```
 
-in a distributed system, each node has a local database. writes go to an event log. nodes replay events to stay in sync.
+in a distributed system, each node has a local database. writes go to an event log. nodes replay events to stay in sync. why this pattern? because it gives you both local speed (queries are local) and global consistency (events sync eventually).
 
-### database state structure
+### fact database state structure
 
 the database contains:
 - **four indexes**: eavt, aevt, avet, vaet (btrees)
 - **max-tx**: current transaction id
 - **schema**: attribute definitions
 
-**key insight**: like event sourcing, the database state is computed. the "database" is just a collection of indexes over immutable facts. you can recompute any historical state by filtering facts.
+**key insight**: like event sourcing, the state is computed. the "database" is just a collection of indexes over immutable facts. you can recompute any historical state by filtering facts.
 
 ### transaction model
 
@@ -208,7 +152,7 @@ the database contains:
 (define-values (db-new tx-report)
   (transact! db-old
     '({:db/id xbdghj
-       :service/name "web-server"
+       :service/name "web"
        :service/status :running})))
 
 ;; db-old unchanged!
@@ -220,9 +164,7 @@ transactions are pure functions:
 db-new = transact(db-old, tx-data)
 ```
 
-same db-old + same tx-data = same db-new.
-
-**question**: see how transactions are pure? same input always produces same output. this makes testing easy—we can test transactions with known inputs and verify outputs. does this make sense?
+same db-old + same tx-data = same db-new. why pure functions? because it makes testing and reasoning easier. you can test transactions in isolation.
 
 ### query model
 
@@ -230,13 +172,13 @@ same db-old + same tx-data = same db-new.
 ;; query current state (newest facts)
 (q db
   '[:find ?status
-    :where [?e :service/name "web-server"]
+    :where [?e :service/name "web"]
            [?e :service/status ?status]])
 
 ;; query historical state (time-travel!)
 (q (as-of db 1000)
   '[:find ?status
-    :where [?e :service/name "web-server"]
+    :where [?e :service/name "web"]
            [?e :service/status ?status]])
 ```
 
@@ -245,7 +187,7 @@ queries are also pure functions:
 results = query(db, query-clauses)
 ```
 
-same db + same query = same results.
+same db + same query = same results. why pure queries? because it means caching works perfectly, and results are deterministic.
 
 **question**: does this feel similar to event sourcing? both compute state from immutable events/facts! 🌾
 
@@ -255,41 +197,62 @@ same db + same query = same results.
 
 ### what is process supervision?
 
-process supervision is a pattern for managing service lifecycles: starting services, monitoring them, restarting them when they crash, and handling dependencies between services.
+process supervision means monitoring processes and automatically restarting them when they crash. the supervisor watches processes, detects failures, and restarts them according to policy.
 
-**key principles**:
-- **crash-only**: services exit cleanly, supervisor restarts
-- **simple state**: down → up → finishing → down
-- **dependency-aware**: wait for dependencies before starting
-- **minimal**: small codebase, few moving parts
+**think of it like a shepherd**: the supervisor watches the flock (processes). if one dies, the shepherd brings it back to life. the flock keeps running even when individual members fail.
 
-**question**: why crash-only? if crashes are normal, not exceptional, we can design the system to handle them gracefully. services exit, supervisor restarts them. does this make sense?
+### core principles
+
+**1. crash-only design**
+```
+crashes are normal, not exceptional
+supervisor always restarts
+```
+
+services are expected to exit. the supervisor restarts them. this makes the system resilient—crashes are normal, not exceptional. why crash-only? because it simplifies error handling. you don't need complex recovery logic—just restart.
+
+**2. simple state machine**
+```
+:down → :up → :finishing → :down
+```
+
+process states are simple: down, up, finishing. state transitions are clear. why simple? because complexity breeds bugs. a simple state machine is easier to reason about and debug.
+
+**3. dependency-aware**
+```
+start service only if dependencies ready
+```
+
+services can depend on other services. the supervisor waits for dependencies before starting. why dependencies? because services often need other services to be ready. the supervisor handles this automatically.
+
+**4. minimal overhead**
+```
+supervisor is lightweight
+watches many processes efficiently
+```
+
+the supervisor itself is small and fast. it can watch many processes without significant overhead. why minimal? because you want supervision, not bloat. the supervisor should be invisible except when something crashes.
 
 ### supervision state model
 
 **service states**:
 ```steel
-(define service-states
-  '(:down      ; not running
-    :up        ; running
-    :finishing ; stopping (sending sigterm)
-    :ready))   ; running and ready (health check passed)
+:down      ; not running
+:up        ; running
+:finishing ; stopping (sending signal)
+:ready     ; running and ready (health check passed)
 ```
 
 **state transitions**:
 ```
 :down → :up         (start)
-:up → :finishing    (stop, send sigterm)
+:up → :finishing    (stop, send signal)
 :finishing → :down  (process exited)
 :down → :up         (auto-restart by supervisor)
 ```
 
-**question**: see how simple the state machine is? just four states, clear transitions. this makes supervision predictable and debuggable. does this make sense?
-
-### supervision loop
-
+**supervision loop**:
 ```steel
-;; supervision tick
 (define (supervision-tick services)
   (map (lambda (service)
          (if (equal? (service-state service) :down)
@@ -298,89 +261,105 @@ process supervision is a pattern for managing service lifecycles: starting servi
        services))
 ```
 
-**key insight**: supervision is crash-only. services are expected to exit. the supervisor restarts them. this makes the system resilient—crashes are normal, not exceptional.
-
-**question**: can you see how crash-only design simplifies things? if services always exit cleanly, we don't need complex state management. supervisor just restarts them. does this make sense?
-
-### supervision tree
-
-```
-supervisor (root)
-    ├─ supervise → service1
-    ├─ supervise → service2
-    └─ supervise → logger
-```
-
-each supervisor monitors one service. if it crashes, the supervisor restarts it automatically.
+**key insight**: supervision is crash-only. processes are expected to exit. the supervisor restarts them. this makes the system resilient—crashes are normal, not exceptional.
 
 **question**: can we scale this to clusters? multiple nodes, service dependencies, health checks, rolling updates? 🌾
 
 ---
 
-## part 4: comparison: event sourcing vs immutable facts vs supervision
+## part 4: comparison and synthesis
 
 ### similarities (shared philosophy)
 
-**1. immutability**
-- **event sourcing**: events never change, states recomputed
+**1. event sourcing**
+- **event-sourced state**: state computed from event log
+- **immutable facts**: database computed from transaction log
+- **both**: state is derived, not stored
+
+**2. immutability**
+- **event-sourced state**: events never change, state recomputed
 - **immutable facts**: facts never change, queries filter by time
-- **supervision**: service states transition predictably
-- **all**: history preserved, reproducible
+- **both**: history preserved forever
 
-**2. determinism**
-- **event sourcing**: same events → same state
+**3. determinism**
+- **event-sourced state**: same events → same state
 - **immutable facts**: same facts → same query results
-- **supervision**: same inputs → same state transitions
-- **all**: reproducible, testable, debuggable
+- **both**: reproducible, testable, debuggable
 
-**3. functional core**
-- **event sourcing**: state computation is pure function
+**4. functional core**
+- **event-sourced state**: state computation is pure function
 - **immutable facts**: transactions and queries are pure functions
-- **supervision**: state transitions are deterministic
-- **all**: no side effects in core logic
+- **both**: no side effects in core logic
 
-**question**: see how all three patterns share these principles? immutability, determinism, functional core. these make systems predictable and debuggable. does this make sense?
+**5. time-travel**
+- **event-sourced state**: replay events to any point
+- **immutable facts**: query any transaction id
+- **both**: can see historical state
 
 ### differences (design choices)
 
 **1. state representation**
-- **event sourcing**: single computed state (monolithic)
+- **event-sourced state**: single state value (monolithic)
 - **immutable facts**: four indexes (structured for queries)
-- **supervision**: simple state machine (service states)
-- **insight**: event sourcing optimizes for computation, immutable facts optimize for query patterns, supervision optimizes for lifecycle management
+- **insight**: event sourcing optimizes for execution, facts optimize for query patterns
 
 **2. event granularity**
-- **event sourcing**: coarse-grained (service messages, system events)
+- **event-sourced state**: coarse-grained (service messages, system events)
 - **immutable facts**: fine-grained (individual attribute changes)
-- **supervision**: medium-grained (service lifecycle events)
-- **insight**: different granularities suit different use cases
+- **insight**: event sourcing events are high-level, facts are low-level
 
 **3. query model**
-- **event sourcing**: no queries (read computed state directly)
-- **immutable facts**: datalog queries (pattern matching)
-- **supervision**: no queries (check service state directly)
-- **insight**: immutable facts excel at complex queries, event sourcing and supervision are simpler
+- **event-sourced state**: no queries (agents read state directly)
+- **immutable facts**: pattern matching queries (datalog)
+- **insight**: event sourcing is imperative (agents operate on state), facts are declarative (queries find data)
 
 **4. distribution model**
-- **event sourcing**: single node (one state per node)
+- **event-sourced state**: single node (one state per node)
 - **immutable facts**: multi-node (each node has local db, sync via events)
-- **supervision**: single node (one supervisor per node)
-- **insight**: immutable facts are designed for distribution, event sourcing and supervision can be distributed with event logs
+- **insight**: event sourcing is centralized per node, facts are distributed
 
-**question**: can you see how these patterns complement each other? event sourcing provides determinism, immutable facts provide queryability, supervision provides lifecycle management. what if we combined them? 🌾
+### synthesis: what can we learn?
+
+**from event-sourced state**:
+- deterministic state reconstruction enables perfect debugging
+- event sourcing simplifies state management
+- functional core makes testing easy
+- time-travel is powerful for debugging
+
+**from immutable facts**:
+- fine-grained facts enable precise queries
+- four indexes optimize different access patterns
+- time-travel queries are built-in, not just replay
+- distributed via event log (cluster-friendly)
+
+**from process supervision**:
+- crash-only design makes systems resilient
+- simple state machines are easier to reason about
+- dependency awareness handles service relationships
+- minimal overhead means supervision scales
+
+**combined insight**: we can build a system that:
+- uses event sourcing like event-sourced state (deterministic state)
+- stores fine-grained facts like immutable facts (precise queries)
+- supervises processes like supervision (crash-only, auto-restart)
+- runs in steel (unified language)
+- orchestrates distributed services (cluster management)
+
+**question**: does this synthesis make sense? combine deterministic state reconstruction with powerful queries and crash-only supervision, all in steel! ⚒️
 
 ---
 
-## part 5: grainorchestrator design (synthesis)
+## part 5: grainorchestrator design
 
-### vision: combining all three patterns
+### vision: unified orchestration system
 
-**grainorchestrator** is a distributed orchestration system written entirely in steel. it combines:
-- **event sourcing**: deterministic state from event log
+**grainorchestrator** is a cluster orchestration system written entirely in steel. it combines:
+- **event-sourced state**: deterministic state from event log
 - **immutable facts**: fine-grained facts, time-travel queries
 - **process supervision**: crash-only, auto-restart, dependency-aware
+- **steel implementation**: unified language, rust performance
 
-**think of it as**: supervision scaled to clusters, with event sourcing's determinism and immutable facts' queryability, all in steel.
+**think of it as**: supervision scaled to clusters, with deterministic state computation and powerful queries, all in steel.
 
 ### core architecture
 
@@ -405,7 +384,6 @@ each supervisor monitors one service. if it crashes, the supervisor restarts it 
 │                    ┌───────▼───────┐                   │
 │                    │   event log    │                   │
 │                    │  (graindb)     │                   │
-│                    │  (kafka/icp)  │                   │
 │                    └────────────────┘                   │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
@@ -413,18 +391,16 @@ each supervisor monitors one service. if it crashes, the supervisor restarts it 
 
 **each node runs a graindaemon** (steel script) that:
 - supervises services (like supervision)
-- schedules pods (like distributed scheduling)
-- routes traffic (like service discovery)
+- schedules workloads (like cluster schedulers)
+- routes traffic (like service mesh)
 - syncs state via event log (like event sourcing)
 
-**question**: see how this combines everything? supervision for lifecycle, event sourcing for determinism, immutable facts for queries. does this make sense?
+### state model: event-sourced facts
 
-### state model: event-sourced immutable facts
-
-**the orchestrator state is an immutable fact database**:
+**the orchestrator state is a graindb database**:
 
 ```steel
-;; orchestrator state as facts
+;; orchestrator state as graindb facts
 (eavt 'node-1 :node/status :up 1000)
 (eavt 'service-xbdghj :service/node 'node-1 1001)
 (eavt 'service-xbdghj :service/status :running 1002)
@@ -450,7 +426,7 @@ each supervisor monitors one service. if it crashes, the supervisor restarts it 
            [(= ?tx ?max-tx)]])  ; newest fact only!
 ```
 
-**question**: see how this combines event sourcing with immutable facts? every operation is a fact, state is computed! 🌾
+**question**: see how this combines event sourcing with fact queries? every operation is a fact, state is computed! 🌾
 
 ### supervision semantics (crash-only)
 
@@ -509,7 +485,7 @@ each supervisor monitors one service. if it crashes, the supervisor restarts it 
 
 **question**: does this feel like supervision? crash-only, auto-restart, dependency-aware, but scaled to clusters! ⚒️
 
-### scheduling (distributed placement)
+### scheduling (workload placement)
 
 **scheduler selects node for service**:
 ```steel
@@ -550,7 +526,7 @@ each supervisor monitors one service. if it crashes, the supervisor restarts it 
            [(> ?available-cpu 0)]])
 ```
 
-**question**: can you see how immutable facts make scheduling natural? just query for available nodes! 🌾
+**question**: can you see how fact queries make scheduling natural? just query for available nodes! 🌾
 
 ### distribution (event log sync)
 
@@ -559,18 +535,18 @@ each supervisor monitors one service. if it crashes, the supervisor restarts it 
 ;; when orchestrator state changes, publish event
 (define (publish-orchestrator-event event)
   (let ([event-bytes (serialize-event event)])
-    ;; publish to kafka/icp event log
-    (kafka-produce "grainorchestrator-events" event-bytes)))
+    ;; publish to event log
+    (event-log-produce "grainorchestrator-events" event-bytes)))
 
 ;; each node subscribes and replays events
 (define (subscribe-and-replay orchestrator-db event-log)
-  (kafka-consume event-log
-                 "grainorchestrator-events"
-                 (lambda (event-bytes)
-                   (let ([event (deserialize-event event-bytes)])
-                     ;; apply event to local db
-                     (set! orchestrator-db
-                           (apply-event orchestrator-db event))))))
+  (event-log-consume event-log
+                     "grainorchestrator-events"
+                     (lambda (event-bytes)
+                       (let ([event (deserialize-event event-bytes)])
+                         ;; apply event to local db
+                         (set! orchestrator-db
+                               (apply-event orchestrator-db event))))))
 ```
 
 **eventual consistency**:
@@ -583,140 +559,34 @@ each supervisor monitors one service. if it crashes, the supervisor restarts it 
 
 ---
 
-## part 6: synthesis: what can we learn?
+## part 6: comparison table
 
-**from event sourcing**:
-- deterministic state reconstruction enables perfect debugging
-- event sourcing simplifies state management
-- functional core makes testing easy
-- time-travel is powerful for debugging
-
-**from immutable facts**:
-- fine-grained facts enable precise queries
-- four indexes optimize different access patterns
-- time-travel queries are built-in, not just replay
-- distributed via event log (cluster-friendly)
-
-**from supervision**:
-- crash-only design makes systems resilient
-- simple state machines are predictable
-- dependency resolution prevents cascading failures
-- auto-restart handles failures gracefully
-
-**combined insight**: we can build a system that:
-- uses event sourcing like deterministic state (replay events)
-- stores fine-grained facts like immutable databases (precise queries)
-- supervises services like process supervision (crash-only, auto-restart)
-- runs in steel (unified language)
-- orchestrates distributed services (cluster management)
-
-**question**: does this synthesis make sense? combine event sourcing's determinism with immutable facts' queryability and supervision's lifecycle management, all in steel! ⚒️
-
----
-
-## part 7: implementation roadmap
-
-### phase 1: core immutable fact database integration
-
-**goal**: use graindb as orchestrator state store
-
-```steel
-;; orchestrator state schema
-(define orchestrator-schema
-  '{:service/id {:db/valueType :db.type/string
-                 :db/cardinality :db.cardinality/one
-                 :db/unique :db.unique/identity}
-    :service/node {:db/valueType :db.type/string
-                   :db/cardinality :db.cardinality/one}
-    :service/status {:db/valueType :db.type/keyword
-                     :db/cardinality :db.cardinality/one}
-    :service/spec {:db/valueType :db.type/string  ; json
-                   :db/cardinality :db.cardinality/one}
-    :node/id {:db/valueType :db.type/string
-              :db/cardinality :db.cardinality/one
-              :db/unique :db.unique/identity}
-    :node/status {:db/valueType :db.type/keyword
-                  :db/cardinality :db.cardinality/one}})
-```
-
-**deliverable**: orchestrator state stored in graindb
-
-### phase 2: supervision loop
-
-**goal**: implement crash-only supervision
-
-```steel
-;; supervision semantics
-(define (supervision-tick orchestrator-db)
-  ;; find crashed services
-  ;; restart them
-  ;; check dependencies
-  ;; start ready services
-  )
-```
-
-**deliverable**: crash-only service supervision
-
-### phase 3: scheduler
-
-**goal**: implement distributed scheduling
-
-```steel
-;; scheduler selects nodes for services
-(define (schedule-service service-id service-spec orchestrator-db)
-  ;; find available nodes
-  ;; score nodes
-  ;; assign service to best node
-  )
-```
-
-**deliverable**: service scheduling with resource tracking
-
-### phase 4: event log sync
-
-**goal**: distributed state via event log
-
-```steel
-;; publish orchestrator events
-(define (publish-event event event-log)
-  ;; serialize event
-  ;; publish to kafka/icp
-  )
-
-;; subscribe and replay
-(define (subscribe-and-replay orchestrator-db event-log)
-  ;; consume events
-  ;; apply to local db
-  )
-```
-
-**deliverable**: multi-node orchestration with eventual consistency
-
-### phase 5: production features
-
-**goal**: production-ready features
-
-- health checks
-- rolling updates
-- service discovery
-- load balancing
-- resource quotas
-- security policies
-
-**deliverable**: complete distributed orchestration system
+| feature | event-sourced state | immutable facts | process supervision | grainorchestrator |
+|---------|---------------------|-----------------|---------------------|-------------------|
+| **state model** | computed from events | eavt facts | service states | graindb (eavt facts) |
+| **event sourcing** | ✅ yes | ✅ yes | ❌ no | ✅ yes |
+| **time-travel** | ✅ replay events | ✅ query any tx | ❌ no | ✅ query any tx |
+| **determinism** | ✅ same events → same state | ✅ same facts → same query | ✅ simple state machine | ✅ same events → same state |
+| **language** | any functional | steel | c/rust | steel |
+| **distribution** | single node | multi-node (cluster) | single machine | multi-node (cluster) |
+| **supervision** | agent lifecycle | n/a | ✅ process supervision | ✅ service supervision |
+| **scheduling** | n/a | n/a | n/a | ✅ node selection |
+| **crash-only** | agent restarts | n/a | ✅ service restarts | ✅ service restarts |
+| **dependencies** | agent subscriptions | n/a | ✅ service deps | ✅ service deps |
+| **query model** | direct state access | pattern matching queries | n/a | pattern matching queries |
 
 ---
 
 ## conclusion: synthesis of three patterns
 
-**grainorchestrator** combines:
+**grainorchestrator.Steel** combines:
 
-1. **event sourcing's determinism**: state computed from events, perfect reproducibility
+1. **event-sourced state's determinism**: state computed from events, perfect reproducibility
 2. **immutable facts' queryability**: fine-grained facts, time-travel queries
-3. **supervision's lifecycle management**: crash-only, auto-restart, dependency-aware
+3. **process supervision's resilience**: crash-only, auto-restart, dependency-aware
 4. **steel's simplicity**: unified language, rust performance
 
-**the result**: a distributed orchestration system that's:
+**the result**: a cluster orchestration system that's:
 - simpler (supervision semantics, not complex apis)
 - more reliable (crash-only, deterministic state)
 - more debuggable (time-travel queries, event replay)
@@ -730,4 +600,3 @@ each supervisor monitors one service. if it crashes, the supervisor restarts it 
 **authors**: kae3g (kj3x39, @risc.love)  
 **status**: design specification - ready for implementation  
 **now == next + 1 🌾⚒️🕰️**
-
