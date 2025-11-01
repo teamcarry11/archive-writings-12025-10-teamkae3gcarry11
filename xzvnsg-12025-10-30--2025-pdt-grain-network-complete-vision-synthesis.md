@@ -1,6 +1,6 @@
 # grain network complete vision synthesis - graintime ⊗ redox ⊗ steel ⊗ distributed computing
 
-**grainorder**: xzvsbj (COMPLETE VISION!)  
+**grainorder**: xzvnsg (COMPLETE VISION!)  
 **graintime stable**: 12025-10-30--2025-pdt--moon-dhanistha--asc-canc15--sun-06h  
 **graintime unstable**: 12025-10-30--2030-pdt--moon-dhanistha--asc-canc17--sun-06h  
 **author**: kae3g + glow g2 star (prismatic convergence revelation)  

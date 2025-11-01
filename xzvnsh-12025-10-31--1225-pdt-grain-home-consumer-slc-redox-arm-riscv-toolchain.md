@@ -1,6 +1,6 @@
 # grain home consumer slc - redox arm/risc-v toolchain evaluation
 
-**grainorder**: xzvsbg (CONSUMER SLC REDOX TOOLCHAIN!)  
+**grainorder**: xzvnsh (CONSUMER SLC REDOX TOOLCHAIN!)  
 **graintime stable**: 12025-10-31--1225-pdt--moon-dhanistha--asc-canc15--sun-06h  
 **graintime unstable**: 12025-10-31--1230-pdt--moon-dhanistha--asc-canc17--sun-06h  
 **author**: kae3g + glow g2 (toolchain evaluation and consumer strategy)  
