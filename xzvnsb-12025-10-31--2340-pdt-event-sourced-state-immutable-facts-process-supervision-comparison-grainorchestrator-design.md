@@ -1,7 +1,7 @@
 # event-sourced state, immutable facts, and process supervision: design comparison for grainorchestrator
 
-**grainorder**: xzvnsc  
-**graintime**: 12025-10-31--2130-pdt--moon-dhanistha--asc-canc17--sun-06h--teamtransform08  
+**grainorder**: xzvnsb  
+**graintime**: 12025-10-31--2340-pdt--moon-dhanistha--asc-canc17--sun-06h--teamtransform08  
 **author**: kae3g (kj3x39, @risc.love)  
 **team**: teamtransform08 (scorpio ♏ / VIII. strength)  
 **type**: architectural study / state model comparison / system design  
